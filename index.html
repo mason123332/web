@@ -278,6 +278,13 @@
     touch-action: none;
   }
   .win-bar:active { cursor: grabbing; }
+  .win-bar, .win-bar *, .game-body, .game-score {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .game-score::selection, .game-win ::selection { background: transparent; }
+  body.win-dragging, body.win-dragging * { user-select: none !important; -webkit-user-select: none !important; }
   .lights { display: flex; align-items: center; gap: 8px; }
   .light {
     position: relative;
@@ -400,7 +407,7 @@
     gap: 10px;
     padding: 5px 14px 5px 5px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 14px;
     background: transparent;
     color: var(--fg);
     font: inherit;
@@ -474,9 +481,9 @@
     z-index: 10;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 0;
     height: 34px;
-    padding: 0 16px 0 4px;
+    padding: 3px;
     border: 1px solid var(--box-border-strong);
     border-radius: 999px;
     background: var(--box);
@@ -500,6 +507,24 @@
   .music-btn .ic-pause { display: none; }
   .music.on .music-btn .ic-play { display: none; }
   .music.on .music-btn .ic-pause { display: block; }
+  .music-more {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 0;
+    padding: 0;
+    overflow: hidden;
+    opacity: 0;
+    transition: max-width 0.45s cubic-bezier(0.22, 1, 0.36, 1), padding 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+  }
+  .music:hover .music-more,
+  .music:has(:focus-visible) .music-more,
+  .music.open .music-more {
+    max-width: 170px;
+    padding: 0 12px 0 10px;
+    opacity: 1;
+    transition-delay: 0s, 0s, 0.08s;
+  }
   .music-spk { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; color: var(--box-soft); }
   .music-spk .wave { transition: opacity 0.2s ease; }
   .music.muted .music-spk .wave { opacity: 0; }
@@ -665,12 +690,14 @@
       <svg class="ic-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
       <svg class="ic-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
     </button>
-    <svg class="music-spk" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h4l5 4v-13l-5 4z" fill="currentColor"/><path class="wave" d="M16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg>
-    <label class="vol" id="vol-wrap">
-      <span class="vol-track"><span class="vol-fill"></span></span>
-      <span class="vol-thumb"></span>
-      <input id="vol" type="range" min="0" max="100" step="1" value="50" aria-label="Volume">
-    </label>
+    <div class="music-more">
+      <svg class="music-spk" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h4l5 4v-13l-5 4z" fill="currentColor"/><path class="wave" d="M16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg>
+      <label class="vol" id="vol-wrap">
+        <span class="vol-track"><span class="vol-fill"></span></span>
+        <span class="vol-thumb"></span>
+        <input id="vol" type="range" min="0" max="100" step="1" value="50" aria-label="Volume">
+      </label>
+    </div>
   </div>
 
   <main>
@@ -971,9 +998,19 @@
       var r2 = win.getBoundingClientRect();
       if (!win.animate || !r2.width || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       win.animate([
-        { transform: "translate(" + (r1.right - r2.right) + "px, " + (r1.top - r2.top) + "px) scale(" + (r1.width / r2.width) + ", " + (r1.height / r2.height) + ")", filter: "blur(10px)" },
-        { transform: "translate(0px, 0px) scale(1, 1)", filter: "blur(0px)" }
+        { transform: "translate(" + (r1.right - r2.right) + "px, " + (r1.top - r2.top) + "px) scale(" + (r1.width / r2.width) + ", " + (r1.height / r2.height) + ")" },
+        { transform: "translate(0px, 0px) scale(1, 1)" }
       ], { duration: 520, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+      // the window stays sharp; it leaves a fading trail behind, like when it is dragged
+      for (var k = 0; k < 6; k++) (function (k) {
+        setTimeout(function () {
+          var p = 1 - Math.pow(1 - k / 6, 3);
+          spawnGhost({
+            left: r1.left + (r2.left - r1.left) * p, top: r1.top + (r2.top - r1.top) * p,
+            width: r1.width + (r2.width - r1.width) * p, height: r1.height + (r2.height - r1.height) * p
+          }, 0.4 - k * 0.04);
+        }, k * 40);
+      })(k);
     }
 
     openBtn.addEventListener("click", open);
@@ -993,6 +1030,16 @@
       ge.setAttribute("aria-hidden", "true");
       body.appendChild(ge);
       ghosts.push({ el: ge, o: 0 });
+    }
+    function spawnGhost(r, o) {
+      var g = ghosts[gi++ % ghosts.length];
+      g.o = o;
+      g.el.style.width = (r.width + 8) + "px";
+      g.el.style.height = (r.height + 8) + "px";
+      g.el.style.translate = (r.left - 4) + "px " + (r.top - 4) + "px";
+      g.el.style.opacity = o;
+      g.el.style.visibility = "visible";
+      if (!looping) { looping = true; requestAnimationFrame(dragLoop); }
     }
     function dragLoop() {
       if (dragging) {
@@ -1022,13 +1069,16 @@
       }
       if (dragging || alive) requestAnimationFrame(dragLoop); else looping = false;
     }
-    function endDrag() { dragging = false; win.classList.remove("dragging"); }
+    function endDrag() { dragging = false; win.classList.remove("dragging"); body.classList.remove("win-dragging"); }
+    win.addEventListener("selectstart", function (e) { e.preventDefault(); });
     bar.addEventListener("pointerdown", function (e) {
       if (e.target.closest("button")) return;
       dragging = true;
       r0 = win.getBoundingClientRect();
       sx = cx_ = e.clientX; sy = cy_ = e.clientY; sdx = dx; sdy = dy;
       win.classList.add("dragging");
+      body.classList.add("win-dragging");
+      if (window.getSelection) window.getSelection().removeAllRanges();
       bar.setPointerCapture(e.pointerId);
       if (!looping) { looping = true; requestAnimationFrame(dragLoop); }
     });
@@ -1329,6 +1379,14 @@
     }
     window.addEventListener("pointerdown", firstGesture, true);
     window.addEventListener("keydown", firstGesture, true);
+
+    var closeTimer;
+    function holdOpen() { box.classList.add("open"); clearTimeout(closeTimer); closeTimer = setTimeout(function () { box.classList.remove("open"); }, 3500); }
+    box.addEventListener("pointerdown", function (e) { if (e.pointerType !== "mouse") holdOpen(); });
+    vol.addEventListener("input", function () { if (box.classList.contains("open")) holdOpen(); });
+    document.addEventListener("pointerdown", function (e) {
+      if (box.classList.contains("open") && !box.contains(e.target)) { clearTimeout(closeTimer); box.classList.remove("open"); }
+    });
 
     document.addEventListener("visibilitychange", function () {
       if (!ctx || !playing) return;
