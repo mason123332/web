@@ -196,8 +196,6 @@
   @keyframes pulse { 50% { transform: scale(1.35); } }
   .game-open .game-btn { visibility: hidden; }
 
-  @property --gs { syntax: "<length>"; inherits: true; initial-value: 300px; }
-
   .game-win {
     --gs: max(150px, min(320px, calc(100vw - 5rem), calc(100dvh - 9rem)));
     position: fixed;
@@ -221,10 +219,23 @@
     transition:
       transform 0.4s cubic-bezier(0.4, 0, 0.2, 1),
       opacity 0.3s ease,
-      --gs 0.5s cubic-bezier(0.22, 1, 0.36, 1),
       visibility 0s linear 0.4s;
   }
-  .game-win.dragging { will-change: translate, transform, filter; }
+  .game-win.dragging { will-change: translate, transform; }
+  .game-ghost {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 19;
+    box-sizing: border-box;
+    pointer-events: none;
+    border-radius: 14px;
+    background: var(--box);
+    border: 1px solid var(--box-border-strong);
+    opacity: 0;
+    visibility: hidden;
+    filter: blur(5px);
+  }
   .game-win.large { --gs: max(150px, min(460px, calc(100vw - 5rem), calc(100dvh - 9rem))); }
   .game-open .game-win {
     transform: scale(1);
@@ -233,12 +244,11 @@
     transition:
       transform 0.6s cubic-bezier(0.22, 1, 0.36, 1),
       opacity 0.25s ease,
-      --gs 0.5s cubic-bezier(0.22, 1, 0.36, 1),
       visibility 0s;
   }
-  @media (pointer: coarse) {
-    .game-win { --gs: max(150px, min(320px, calc(100vw - 5rem), calc(100dvh - 17rem))); }
-    .game-win.large { --gs: max(150px, min(460px, calc(100vw - 5rem), calc(100dvh - 17rem))); }
+  @media (pointer: coarse), (max-width: 600px) {
+    .game-win { --gs: max(140px, min(230px, calc(100vw - 7rem), calc(100dvh - 17rem))); }
+    .game-win.large { --gs: max(140px, min(460px, calc(100vw - 5rem), calc(100dvh - 14.5rem))); }
   }
 
   .win-bar {
@@ -746,19 +756,18 @@
     function minimise() { aimAtButton(); hide(); }          // game keeps running
     function closeWin() { aimAtButton(); toIdle(); hide(); } // quit and reset
     function zoom() {
+      var r1 = win.getBoundingClientRect();
       win.classList.toggle("large");
       fit();
-      // keep the window on screen while it grows or shrinks
-      var t0 = performance.now();
-      (function tick() {
-        clamp();
-        if (performance.now() - t0 < 560) requestAnimationFrame(tick); else fit();
-      })();
+      draw(state === "playing" ? Math.min(acc / interval(), 1) : restT);
+      clamp();
+      var r2 = win.getBoundingClientRect();
+      if (!win.animate || !r2.width || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      win.animate([
+        { transform: "translate(" + (r1.right - r2.right) + "px, " + (r1.top - r2.top) + "px) scale(" + (r1.width / r2.width) + ", " + (r1.height / r2.height) + ")" },
+        { transform: "translate(0px, 0px) scale(1, 1)" }
+      ], { duration: 520, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
     }
-    // re-sharpen the board once the size animation has finished
-    win.addEventListener("transitionend", function (e) {
-      if (e.propertyName === "--gs") { fit(); if (isOpen()) clamp(); }
-    });
 
     openBtn.addEventListener("click", open);
     minBtn.addEventListener("click", minimise);
@@ -767,25 +776,44 @@
     overlay.addEventListener("click", start);
     window.addEventListener("resize", function () { if (isOpen()) { fit(); clamp(); } });
 
-    var dragging = false, looping = false, blur = 0;
+    var dragging = false, looping = false;
     var sx = 0, sy = 0, sdx = 0, sdy = 0, cx_ = 0, cy_ = 0, r0 = null;
+    var reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+    var ghosts = [], gi = 0;
+    for (var gk = 0; gk < 12; gk++) {
+      var ge = document.createElement("div");
+      ge.className = "game-ghost";
+      ge.setAttribute("aria-hidden", "true");
+      body.appendChild(ge);
+      ghosts.push({ el: ge, o: 0 });
+    }
     function dragLoop() {
-      var moved = 0;
       if (dragging) {
         var m = 8;
         var left = Math.max(m, Math.min(r0.left + (cx_ - sx), window.innerWidth - m - r0.width));
         var top = Math.max(m, Math.min(r0.top + (cy_ - sy), window.innerHeight - m - r0.height));
         var ndx = sdx + (left - r0.left), ndy = sdy + (top - r0.top);
-        moved = Math.sqrt((ndx - dx) * (ndx - dx) + (ndy - dy) * (ndy - dy));
+        var moved = Math.sqrt((ndx - dx) * (ndx - dx) + (ndy - dy) * (ndy - dy));
+        if (moved > 1.5 && !reduce.matches) {
+          // leave a soft, fading ghost where the window just was
+          var g = ghosts[gi++ % ghosts.length];
+          g.o = Math.min(0.45, 0.14 + moved * 0.02);
+          g.el.style.width = r0.width + "px";
+          g.el.style.height = r0.height + "px";
+          g.el.style.translate = (r0.left + (dx - sdx)) + "px " + (r0.top + (dy - sdy)) + "px";
+          g.el.style.opacity = g.o;
+          g.el.style.visibility = "visible";
+        }
         dx = ndx; dy = ndy;
         setPos();
       }
-      // blur grows with how fast the window is moving and eases away when it stops
-      var target = dragging ? Math.min(3.5, moved * 0.3) : 0;
-      blur += (target - blur) * 0.25;
-      win.style.filter = blur > 0.05 ? "blur(" + blur.toFixed(2) + "px)" : "";
-      if (dragging || blur > 0.05) requestAnimationFrame(dragLoop);
-      else { looping = false; win.style.filter = ""; }
+      var alive = false;
+      for (var i = 0; i < ghosts.length; i++) {
+        var gh = ghosts[i];
+        if (gh.o > 0.01) { gh.o *= 0.84; gh.el.style.opacity = gh.o; alive = true; }
+        else if (gh.o > 0) { gh.o = 0; gh.el.style.visibility = "hidden"; }
+      }
+      if (dragging || alive) requestAnimationFrame(dragLoop); else looping = false;
     }
     function endDrag() { dragging = false; win.classList.remove("dragging"); }
     bar.addEventListener("pointerdown", function (e) {
